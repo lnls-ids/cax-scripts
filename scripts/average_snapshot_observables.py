@@ -20,23 +20,28 @@ from scipy.optimize import curve_fit
 
 # os.environ["QT_QPA_PLATFORM"] = "xcb"
 
-PIXEL_SIZE = 0.48   # µm
-DVF = 'dvf_B1'
-
+PIXEL_SIZE             = 0.48   # µm
+DVF                    = 'dvf_B1'
+SOURCE_MIRROR_DISTANCE = 17   # [m], 17 m for Carcara beamline
 
 OBSERVABLE_KEYS = [
-    ('roix_fit_mean', PIXEL_SIZE),
-    ('roiy_fit_mean', PIXEL_SIZE),
+    ('roix_fit_mean',  PIXEL_SIZE),
+    ('roiy_fit_mean',  PIXEL_SIZE),
     ('roix_fit_sigma', PIXEL_SIZE),
     ('roiy_fit_sigma', PIXEL_SIZE),
-    ('roix_fwhm', PIXEL_SIZE),
-    ('roiy_fwhm', PIXEL_SIZE),
-    ('z_pos', 1.0),
+    ('roix_fwhm',      PIXEL_SIZE),
+    ('roiy_fwhm',      PIXEL_SIZE),
+    ('z_pos',          1.0),
 ]
 
-# Default initial guesses and maximum function evaluations for caustic fitting.
-P0_x   = np.array([50.0, 15.0, 150.0])
-P0_y   = np.array([100.0, 15.0, 700.0])
+# Default initial guesses and maximum function evaluations for
+# caustic fitting.
+sigma0  = 50.0                    # close to 50 µm
+z0      = SOURCE_MIRROR_DISTANCE  # based on Caaracara beamline
+spread0 = sigma0 / SOURCE_MIRROR_DISTANCE
+P0_x    = np.array([sigma0, z0, spread0])
+P0_y    = P0_x
+
 MAXFEV = 10000
 
 
@@ -141,25 +146,25 @@ def calculate_observables(
 
 
 def caustic_func(
-        z   : np.ndarray,
-        z0  : float,
-        amp : float,
-        s0  : float
+        z      : np.ndarray,
+        z0     : float,
+        sigma0 : float,
+        spread : float
         ) -> np.ndarray:
     """Calculate caustic function.
 
     The caustic envelope is characterized as a hyperboloid.
 
     Args:
-        z   (np.ndarray) : Array of propagation positions.
-        z0  (float)      : Waist position.
-        amp (float)      : Amplitude.
-        s0  (float)      : Spread factor.
+        z      (np.ndarray) : Array of propagation positions.
+        z0     (float)      : Waist position.
+        sigma0 (float)      : minimum beam size for the caustic.
+        spread (float)      : Spread factor.
 
     Returns:
         np.ndarray: Calculated caustic function values.
     """
-    return amp * np.sqrt(1 + ((z - z0) / s0)**2)
+    return sigma0 * np.sqrt(1 + ((z - z0) / spread)**2)
 
 
 def caustic_processing(
@@ -169,7 +174,8 @@ def caustic_processing(
     """Process caustic scan results.
 
     Args:
-        params (list) : List of caustic function parameters [z0, amp, s0].
+        params (list) : List of caustic function parameters
+                        [z0, sigma0, spread].
         positions (np.ndarray) : Array of propagation positions [m].
 
     Returns:
@@ -221,10 +227,14 @@ def observable_set_calc(
 
         cdat_scan1 = list(cdatum.keys())[1]
         try:
-            ry = cdatum[cdat_scan1].attrs["mirror.ry"][0]
+            ry_attr = cdatum[cdat_scan1].attrs["mirror.ry"]
         except KeyError:
-            ry = cdatum["scan-0001"].attrs["mirror.ry"][0]
-
+            ry_attr = cdatum["scan-0001"].attrs["mirror.ry"]
+        if not isinstance(ry_attr, np.ndarray):
+            raise TypeError(
+                "Expected 'mirror.ry' to be a non-empty numpy array."
+                )
+        ry = ry_attr[0]
         # Calculate observables for each averaged block of snapshots.
         observables[ry] = (
             calculate_observables(steps, OBSERVABLE_KEYS)
@@ -235,12 +245,13 @@ def observable_set_calc(
 
 
 def hyperbola_fitting(
-        observables: dict,
-        p0_x       : np.ndarray = P0_x,
-        p0_y       : np.ndarray = P0_y,
-        maxfev     : int        = MAXFEV,
-        obsx       : str        = "roix_fit_sigma",
-        obsy       : str        = "roiy_fit_sigma",
+        observables : dict,
+        p0_x        : np.ndarray = P0_x,
+        p0_y        : np.ndarray = P0_y,
+        maxfev      : int        = MAXFEV,
+        obsx        : str        = "roix_fit_sigma",
+        obsy        : str        = "roiy_fit_sigma",
+        sm_distance : float     = SOURCE_MIRROR_DISTANCE
         ) -> tuple:
     """Fitting of hyperbolae.
 
@@ -270,9 +281,6 @@ def hyperbola_fitting(
     cyp = ', '.join([f"{v:.4f}" for v in p0_y])
     print(f"Initial guess for x: {cxp}")
     print(f"Initial guess for y: {cyp}\n")
-
-    obsx = "roix_fit_sigma"
-    obsy = "roiy_fit_sigma"
 
     for key, value in observables.items():
         positions = value["z_pos"][:, 0]
