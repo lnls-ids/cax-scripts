@@ -3,9 +3,12 @@
 from datetime import datetime
 import time
 import numpy as np
+
+from caxscripts.h5file import HDF5File
 from . import utils
 
 from siriuspy.devices.device import _PVAccessor
+from siriuspy.devices import CAXCtrl, DVFImgProc
 
 # from caxscripts import h5file
 # import matplotlib.pyplot as plt
@@ -24,16 +27,16 @@ IMG_THRESHOLD = 100
 
 
 class CAXMirrorMove:
-    """."""
+    """Class to control the CAX's mirror motors."""
 
-    def __init__(self, caxctrl):
-        """."""
+    def __init__(self, caxctrl: CAXCtrl):
+        """Initialize the CAXMirrorMove instance with a CAX controller."""
         self.cax     = caxctrl
         self.m1      = self.cax.mirror
         self.devname = 'CAX Mirror'
-        self.results = None
+        self.results = []
 
-    def device_status(self):
+    def device_status(self) -> dict:
         """Show current status of mirror motors."""
         cax_status = utils.snapshot_machine_state(self.cax)
         mirror_status = cax_status['mirror']
@@ -47,7 +50,6 @@ class CAXMirrorMove:
             'y3': 'leveler Z+',
         }
         kin_motor_descr = {
-            'cs_tx': 'x position',
             'cs_ry': 'y rotation',
             'cs_rx': 'x rotation',
             'cs_rz': 'z rotation',
@@ -70,7 +72,11 @@ class CAXMirrorMove:
             'photocollector': mirror_status['photocollector']
             }
 
-    def progress_bar(self, count, pv):
+    def progress_bar(
+            self,
+            count: int,
+            pv: float
+            ) -> int:
         """Show progress bar."""
         pb = ['|', '/', '-', '\\']
         print(f"\r Scanning {self.devname}  status ..."
@@ -78,7 +84,13 @@ class CAXMirrorMove:
               end="", flush=True)
         return count + 1
 
-    def _step_update_and_save(self, h5file, step_index, motor, step_type):
+    def _step_update_and_save(
+            self,
+            h5file,
+            step_index: int,
+            motor: str,
+            step_type: str
+            ) -> dict:
         """Update the step dict with machine state and save to HDF5 file."""
         step = {
             'step'        : step_index,
@@ -94,12 +106,21 @@ class CAXMirrorMove:
 
         return step
 
-    def device_scan(self, scanargs, h5file=None, do_return_to_initial=False):
+    def device_scan(
+            self,
+            scanargs : dict,
+            h5file   : HDF5File,
+            do_return_to_initial: bool = False
+            ) -> list:
         """Scan a mirror motor and return collected data.
 
         Args:
-            scanargs: dict with 'motor', 'start', 'stop', 'nsteps', 'dtime'.
-            h5file: HDF5File instance for per-step saving (None to skip).
+            scanargs             : dict with 'motor', 'start', 'stop',
+                                  'nsteps', 'dtime'.
+            h5file               : HDF5File instance for per-step saving
+                                  (None to skip).
+            do_return_to_initial : bool indicating whether to return motor
+                                   to initial position after scan.
 
         Returns:
             list of dicts, one per scan step.
@@ -113,8 +134,9 @@ class CAXMirrorMove:
         t0 = time.time()
 
         # Record initial machine state before any movement.
-        step0 = self._step_update_and_save(h5file, 0, motor,
-                                          step_type='initial')  
+        step0 = self._step_update_and_save(
+            h5file, 0, motor, step_type='initial'
+            )
 
         for idx, pos in enumerate(positions):
             print(f"\n Step: {idx+1}/{len(positions)} -"
@@ -123,26 +145,31 @@ class CAXMirrorMove:
             time.sleep(scanargs.get('dtime', 0))
 
             try:
-                self._step_update_and_save(h5file, idx+1, motor,
-                                           step_type='scanning')
+                self._step_update_and_save(
+                    h5file, idx+1, motor, step_type='scanning'
+                    )
                 print(f" Ended step {idx+1} -- snapshot saved. \n")
             except Exception as err:
                 print(f" Could not save step {idx+1}: \n {err}\n")
                 continue
 
         # Return motor to initial position.
+        idx = len(positions)
         if do_return_to_initial:
             self.m1.move(motor, step0['mirror'][motor][0])
-        
+
         try:
-            self._step_update_and_save(h5file, idx+2, motor,
-                                       step_type='final')
+            self._step_update_and_save(
+                h5file, idx+2, motor, step_type='final'
+                )
             print(" Ended final step -- snapshot saved. \n")
         except Exception as err:
             print(f" Could not save final step: \n {err}\n")
-        
+
         elapsed = (time.time() - t0) / 60
         print(f'\nElapsed time [min]: {elapsed:.2f}')
+
+        return self.results
 
     """
     Dada a posicao (ry, tx, y1, y2, y3), a posição virtual (x, y, rx, ry, rz)
@@ -161,17 +188,18 @@ class CAXMirrorMove:
 
     """
 
-    def get_mirror_real(self):
-        """."""
-        ry, tx, y1, y2, y3 = (self.m1.ry,
-                              self.m1.tx,
-                              self.m1.y1,
-                              self.m1.y2,
-                              self.m1.y3)
-        return ry, tx, y1, y2, y3
+    def get_mirror_real(self) -> tuple:
+        """Get the real mirror positions (ry, tx, y1, y2, y3)."""
+        return (
+            self.m1.ry,
+            self.m1.tx,
+            self.m1.y1,
+            self.m1.y2,
+            self.m1.y3
+            )
 
-    def set_mirror_real(self, ry, tx, y1, y2, y3):
-        """."""
+    def set_mirror_real(self, ry, tx, y1, y2, y3) -> None:
+        """Set the real mirror positions (ry, tx, y1, y2, y3)."""
         self.m1.ry = ry
         self.m1.tx = tx
         self.m1.y1 = y1
@@ -194,7 +222,10 @@ class CAXMirrorMove:
     # dvf1: image, exposure time, acquisition time
     # dvf2: image, exposure time, acquisition time
 
-    def mirror_positions(self, n=100):
+    def mirror_positions(
+            self,
+            n: int = 100
+            ) -> list:
         """."""
         # real or virtual motor
         # np.linspace(pos_min, pos_max, N) for each motor
@@ -206,23 +237,27 @@ class CAXMirrorMove:
 class CAXSlitMove:
     """Class to control slit scan of CAX beamline."""
 
-    def __init__(self, caxctrl, devname='slit_A1'):
-        """."""
+    def __init__(
+            self,
+            caxctrl,
+            devname: str = 'slit_A1'
+            ):
+        """Initialize the CAXSlitMove instance with a CAX controller."""
         self.cax        = caxctrl
         self.devname    = devname
         self.device     = getattr(self.cax, devname)
         self.dev_status = utils.snapshot_machine_state(self.cax)
         self.slit_image = self.dev_status['dvf_A1']['image']
-        self.results    = None
+        self.results    = []
 
-    def device_status(self):
-        """Show initial statuts of mirror."""
-        slit_descr = {
-            'TOP'    : 'top blade position',
-            'BOTTOM' : 'bottom blade position',
-            'LEFT'   : 'left blade position',
-            'RIGHT'  : 'right blade position',
-        }
+    def device_status(self) -> dict:
+        """Show initial status of slit."""
+        # slit_descr = {
+        #     'TOP'    : 'top blade position',
+        #     'BOTTOM' : 'bottom blade position',
+        #     'LEFT'   : 'left blade position',
+        #     'RIGHT'  : 'right blade position',
+        # }
         self.dev_status = utils.snapshot_machine_state(self.cax)
         for slit, vals in self.dev_status[self.devname].items():
             print(f" {slit.upper():<10}: {vals[0]:10.4f}"
@@ -230,7 +265,11 @@ class CAXSlitMove:
                   f" ({'enabled' if vals[3] else 'disabled'})")
         return self.dev_status
 
-    def set_slit_pos(self, side, pos):
+    def set_slit_pos(
+            self,
+            side: str,
+            pos: float
+            ):
         """."""
         side_func_dict = {
             'top'    : self.cax.slit_A1.move_robust_top,
@@ -241,33 +280,41 @@ class CAXSlitMove:
         side_func = side_func_dict[side]
         side_func(value=pos)
 
-    # # The methods below convert pixel intervals observed by the DVF
-    # # into actual motor positions.
-    # def _top_pos_from_pixels(self, pixel):
-    #     return -pixel * 0.01039 + 19.2
+    # The methods below convert pixel intervals observed by the DVF
+    # into actual motor positions.
+    def _top_pos_from_pixels(self, pixel : float) -> float:
+        return -pixel * 0.01039 + 19.2
 
-    # def _bottom_pos_from_pixels(self, pixel):
-    #     return (pixel - 460) * 0.01041 + 37.3
+    def _bottom_pos_from_pixels(self, pixel : float) -> float:
+        return (pixel - 460) * 0.01041 + 37.3
 
-    # def _left_pos_from_pixels(self, pixel):
-    #     return -pixel * 0.007126 + 44.8
+    def _left_pos_from_pixels(self, pixel : float) -> float:
+        return -pixel * 0.007126 + 44.8
 
-    # def _right_pos_from_pixels(self, pixel):
-    #     return (pixel - 174) * 0.007126 + 45.9
+    def _right_pos_from_pixels(self, pixel : float) -> float:
+        return (pixel - 174) * 0.007126 + 45.9
 
-    def set_slit_all(self,
-                     top_pos, bottom_pos,
-                     left_pos, right_pos):
-        """."""
-
+    def set_slit_all(
+            self,
+            top_pos: float,
+            bottom_pos: float,
+            left_pos: float,
+            right_pos: float
+            ):
+        """Set positions of all slits."""
         # Calls robust_device_motor_move from _PVAccessor
         self.device.top    = top_pos
         self.device.bottom = bottom_pos
         self.device.left   = left_pos
         self.device.right  = right_pos
 
-    def set_slit_all_from_pixels(self,
-                     top, bottom, left, right):
+    def set_slit_all_from_pixels(
+            self,
+            top    : float,
+            bottom : float,
+            left   : float,
+            right  : float
+            ) -> None:
         """Set positions of all slits calculated from image pixels."""
         # Calls robust_device_motor_move from _PVAccessor
         self.device.top    = self._top_pos_from_pixels(top)
@@ -275,13 +322,24 @@ class CAXSlitMove:
         self.device.left   = self._left_pos_from_pixels(left)
         self.device.right  = self._right_pos_from_pixels(right)
 
-    def slit_positions(self, m=100, n=100):
+    def slit_positions(
+            self,
+            m : int = 100,
+            n : int = 100
+            ) -> tuple:
         """."""
         # 2 arrays of slit center positions: x and y
         raise NotImplementedError
 
-    def _step_update_and_save(self, h5file, slit, step_index, window, step_type):
-        """Update the step dict with current machine state and save to HDF5 file."""
+    def _step_update_and_save(
+            self,
+            h5file     : HDF5File,
+            slit       : str,
+            step_index : int,
+            window     : tuple,
+            step_type  : str
+            ) -> dict:
+        """Update step dict with current machine state and save to HDF5."""
         (i, j, winsize) = window
         step = {
             'time'        : datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -298,14 +356,22 @@ class CAXSlitMove:
         utils.save_step(h5file, step)
 
         return step
-    
-    def device_scan(self, scanargs, h5file=None, do_return_to_initial=False):
+
+    def device_scan(
+            self,
+            scanargs,
+            h5file,
+            do_return_to_initial=False
+            ) -> list:
         """Scan slit positions and return collected data.
 
         Args:
-            scanargs: dict with 'slit' (device), 'xpositions', 'ypositions',
-                      'sqsize', 'dtime'.
-            h5file: HDF5File instance for per-step saving (None to skip).
+            scanargs             : dict with 'slit' (device), 'xpositions',
+                                  'ypositions', 'sqsize', 'dtime'.
+            h5file               : HDF5File instance for per-step saving
+                                 (None to skip).
+            do_return_to_initial : bool, whether to return to initial slit
+                                   positions after scan.
 
         Returns:
             list of dicts, one per grid point.
@@ -324,11 +390,11 @@ class CAXSlitMove:
         self._step_update_and_save(h5file, slit, 0,
                                    (None, None, winsize),
                                    step_type='initial')
-                                           
+
         step_idx = 1
 
         for j, topp in enumerate(top):
-           for i, leftp in enumerate(left):
+            for i, leftp in enumerate(left):
                 print(f"Step: Row {i+1}/{len(left)},"
                       f" Col {j+1}/{len(top)} -"
                       f" slit center ({leftp:.3f}, {topp:.3f})")
@@ -340,9 +406,12 @@ class CAXSlitMove:
                     self._step_update_and_save(h5file, slit, step_idx,
                                                (i, j, winsize),
                                                step_type='scanning')
-                    print(f" Ended step Row {i+1}, Col {j+1} -- snapshot saved. \n")
+                    print(f" Ended step Row {i+1}, Col {j+1}"
+                          " -- snapshot saved. \n")
                 except Exception as err:
-                    print(f" Could not save step Row {i+1}, Col {j+1}: \n {err}\n")
+                    print(
+                        f" Could not save step Row {i+1}, Col {j+1}:"
+                        f" \n {err}\n")
                     continue
                 step_idx += 1
 
@@ -359,41 +428,43 @@ class CAXSlitMove:
 
         elapsed = (time.time() - t0) / 60
         print(f'\nElapsed time [min]: {elapsed:.2f}')
-
+        return self.results
 
 # ----- caustic ------- #
+
 
 class CAXCausticMove():
     """Class to control caustic scan of CAX beamline."""
 
-    def __init__(self, caxctrl):
-        """."""
+    def __init__(self, caxctrl : CAXCtrl):
+        """Initialize CAXCausticMove with a CAXCtrl instance."""
         self.cax     = caxctrl
         self.devname = 'CAX Caustic'
-        self.results  = None
+        self.results : list[dict] = []
 
-    def device_status(self):
+    def device_status(self) -> dict:
         """Show initial statuts of caustic motor."""
         dev_status = {'caustic': [('Z', self.cax.dvf_B1.z_mon)]}
         return dev_status
 
-    def set_detector_pos(self, pos):
-        """."""
+    def set_detector_pos(self, pos) -> None:
+        """Set the detector position (Z) for the caustic scan."""
         # this now uses _PVAccessor's robust moving methods
         self.cax.dvf_B1.z = pos
         # !: waiting time after setting
 
-    def get_detector_pos(self):
-        """."""
+    def get_detector_pos(self) -> float:
+        """Get the current detector position (Z) for the caustic scan."""
         return self.cax.dvf_B1.z_mon
 
-    def _step_update_and_save(self,
-                              h5file,
-                              step_index,
-                              step_type,
-                              dwelltime=1,
-                              snapshot=0
-                              ):
+    def _step_update_and_save(
+            self,
+            h5file : HDF5File,
+            step_index : int,
+            step_type : str,
+            dwelltime : float = 1,
+            snapshot : int = 0
+            ) -> dict:
         """Update step dict with current machine state and save to HDF5."""
         step = {
             'step'        : step_index,
@@ -410,12 +481,21 @@ class CAXCausticMove():
 
         return step
 
-    def device_scan(self, scanargs, h5file=None, do_return_to_initial=False):
+    def device_scan(
+            self,
+            scanargs : dict,
+            h5file   : HDF5File,
+            do_return_to_initial: bool = False
+            ) -> list[dict]:
         """Scan detector z position (caustic) and return collected data.
 
         Args:
-            scanargs: dict with 'start', 'stop', 'nsteps', 'dtime'.
-            h5file: HDF5File instance for per-step saving (None to skip).
+            scanargs             : dict with 'start', 'stop', 'nsteps',
+                                     'dtime'.
+            h5file               : HDF5File instance for per-step saving
+                                   (None to skip).
+            do_return_to_initial : bool, whether to return to initial position
+                                  after scan.
 
         Returns:
             list of dicts, one per scan step.
@@ -425,8 +505,9 @@ class CAXCausticMove():
         t0 = time.time()
 
         # Record initial machine state before any movement.
-        step0 = self._step_update_and_save(h5file, 0,
-                                           step_type='initial')
+        step0 = self._step_update_and_save(
+            h5file, 0, step_type='initial'
+            )
 
         # Scan positions.
         positions = np.linspace(
@@ -457,6 +538,7 @@ class CAXCausticMove():
             print()
 
         # Return to initial position after scan.
+        idx = len(positions)
         if do_return_to_initial:
             self._return_to_initial_position(step0, h5file, idx)
 
@@ -465,12 +547,13 @@ class CAXCausticMove():
 
         elapsed = (time.time() - t0) / 60
         print(f'\nElapsed time [min]: {elapsed:.2f}')
+        return self.results
 
-
-    def _return_to_initial_position(self,
-                                    step0: dict,
-                                    h5file,
-                                    idx: int):
+    def _return_to_initial_position(
+            self,
+            step0  : dict,
+            h5file : HDF5File,
+            idx    : int):
         """Return detector to its initial position recorded in step0."""
         curr_pos = self.get_detector_pos()
         while np.abs(curr_pos - step0['dvf_B1']['z_pos'][0]) > 1e-3:
@@ -487,31 +570,52 @@ class CAXCausticMove():
             print(f" Could not save final step: \n {err}\n")
 
 
-
 # ------- lens -------- #
 
 class CAXLensMove(_PVAccessor):
     """Class to control lens scan of CAX beamline."""
 
-    def __init__(self, caxctrl, positions_number=100):
-        """."""
+    def __init__(
+            self,
+            caxctrl          : CAXCtrl,
+            positions_number : int = 100
+            ):
+        """Initialize CAXLensMove instance.
+
+        Args:
+            caxctrl: CAXCtrl instance to control the beamline.
+            positions_number: Number of positions to scan.
+        """
         self.cax             = caxctrl
         self.devname         = 'CAX Lens'
         self.position_number = positions_number
-        self.results         = None
+        self.results         = []
 
-    def get_lens_pos(self):
-        """."""
+    def get_lens_pos(self) -> float:
+        """Get current lens position."""
         return self.cax.dvf_B1.lens_mon
 
-    def set_lens_pos(self, pos):
-        """."""
+    def set_lens_pos(self, pos: float):
+        """Set lens to specified position."""
         # this now uses _PVAccessor's robust moving methods
         self.cax.dvf_B1.lens = pos
         # !: waiting time after setting
 
-    def _step_update_and_save(self, h5file, step_index, step_type):
-        """Update step dict with current machine state and save to HDF5."""
+    def _step_update_and_save(
+            self,
+            h5file     : HDF5File,
+            step_index : int,
+            step_type  : str):
+        """Update step dict with current machine state and save to HDF5.
+
+        Args:
+            h5file     : HDF5File instance for saving the step.
+            step_index : Index of the current step.
+            step_type  : Type of the step ('initial', 'scanning', 'final').
+
+        Returns:
+            dict containing the step information.
+        """
         step = {
             'step'        : step_index,
             'scan_name'   : 'lens',
@@ -526,12 +630,19 @@ class CAXLensMove(_PVAccessor):
 
         return step
 
-    def device_scan(self, scanargs, h5file=None, do_return_to_initial=False):
+    def device_scan(
+            self,
+            scanargs : dict,
+            h5file   : HDF5File,
+            do_return_to_initial : bool = False
+            ) -> list:
         """Scan lens position and return collected data.
 
         Args:
-            scanargs: dict with 'start', 'stop', 'nsteps', 'dtime'.
-            h5file: HDF5File instance for per-step saving (None to skip).
+            scanargs   : dict with 'start', 'stop', 'nsteps', 'dtime'.
+            h5file     : HDF5File instance for per-step saving (None to skip).
+            do_return_to_initial : bool, whether to return to the initial
+                             position after the scan.
 
         Returns:
             list of dicts, one per scan step.
@@ -564,6 +675,7 @@ class CAXLensMove(_PVAccessor):
                 continue
 
         # Return to initial position after scan if requested.
+        idx = len(positions)
         if do_return_to_initial:
             self.set_lens_pos(step0['dvf_B1']['lens_pos'][0])
             try:
@@ -575,3 +687,20 @@ class CAXLensMove(_PVAccessor):
 
         elapsed = (time.time() - t0) / 60
         print(f'\nElapsed time [min]: {elapsed:.2f}')
+
+        return self.results
+
+
+def set_exposure_time(dvf : DVFImgProc):
+    """Set the exposure time for the given DVF device."""
+    # Under development.
+    current_exptime = dvf.exposure_time
+    dvf_status = utils.snapshot_dvf(dvf, include_imgproc=False)
+    peak = np.max(dvf_status['img'])
+    if peak > 0.9 * np.iinfo(dvf_status['img'].dtype).max:
+        new_exptime = current_exptime * 0.9
+    elif peak < 0.1 * np.iinfo(dvf_status['img'].dtype).max:
+        new_exptime = current_exptime * 1.1
+    else:
+        new_exptime = current_exptime
+    return new_exptime

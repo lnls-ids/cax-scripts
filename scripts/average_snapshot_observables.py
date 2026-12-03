@@ -3,6 +3,7 @@
 """Script for averaging snapshot observables."""
 
 # Import necessary libraries.
+from __future__ import annotations
 
 import argparse
 import re
@@ -251,7 +252,7 @@ def hyperbola_fitting(
         maxfev      : int        = MAXFEV,
         obsx        : str        = "roix_fit_sigma",
         obsy        : str        = "roiy_fit_sigma",
-        sm_distance : float     = SOURCE_MIRROR_DISTANCE
+        # sm_distance : float     = SOURCE_MIRROR_DISTANCE
         ) -> tuple:
     """Fitting of hyperbolae.
 
@@ -356,7 +357,7 @@ def save_caustic_parameters(
 
 
 def plot_observables(
-        observables: dict,
+        observables     : dict,
         caustic_x_params: dict,
         caustic_y_params: dict,
         nsnapshots      : int   = 1,
@@ -368,6 +369,11 @@ def plot_observables(
         ) -> tuple:
     """Plot caustic fitting results and observables."""
     fig, axes = plt.subplots(2, 3, figsize=(20, 10))
+
+    # Avoid complaints by Pylance, which mistakes ndarryay of 'axes'
+    # for a single Axes object.
+    if not isinstance(axes, np.ndarray):
+        raise TypeError("Expected an array of subplot axes")
 
     prm  = (
         f"{len(observables)} passes,"

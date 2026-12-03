@@ -20,7 +20,7 @@ class Config:
     CAX_PREFIX = f"{cax.devname}:"
 
     # dvf
-    SCALE = 1     # [um/px]
+    SCALE = 1.0     # [um/px]
     MAXERRORCOUNT = 3
 
     IMG_THRESHOLD = 100

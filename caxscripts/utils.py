@@ -1,19 +1,22 @@
 """Utility functions for CAX mirror scanning scripts."""
 
+from __future__ import annotations
+
 import time
 import json
 import numpy as np
-from siriuspy.devices import CAXCtrl, DVF
+from siriuspy.devices import CAXCtrl, DVF, DVFImgProc
 import matplotlib.pyplot as plt
 import epics
 
 from caxscripts.config import Config as Cfg
+from caxscripts.h5file import HDF5File
 
 
 # ## analysis functions ##
 
 
-def fwhm_quick(data):
+def fwhm_quick(data : np.ndarray) -> float:
     """Calculate full width at half maximum quickly."""
     data = np.asarray(data)
     threshold = 0.5*np.max(data)
@@ -21,17 +24,21 @@ def fwhm_quick(data):
     return np.sum(mask) * Cfg.SCALE
 
 
-def peak(data):
+def peak(data: np.ndarray) -> float:
     """Calculate peak value."""
     return np.max(data)
 
 
-def peak_position(data):
+def peak_position(data: np.ndarray) -> float:
     """Calculate position of the peak."""
-    return np.argmax(data) * Cfg.SCALE
+    return float(np.argmax(data) * Cfg.SCALE)
 
 
-def full_width(data, coords=None, hfactor=0.5):
+def full_width(
+        data: np.ndarray,
+        coords: np.ndarray | None = None,
+        hfactor: float = 0.5
+        ) -> tuple:
     """Calculate width at given height factor."""
     data = np.asarray(data)
     if coords is None:
@@ -55,19 +62,39 @@ def full_width(data, coords=None, hfactor=0.5):
     return width, zeros
 
 
-def caustic_func(z, z0, amp, s0):
+def caustic_func(
+        z   : np.ndarray,
+        z0  : float,
+        amp : float,
+        s0  : float
+        ) -> np.ndarray:
     """Calculate caustic function.
 
-    z: propagation position [m]
-    z0: waist position [m]
-    amp: amplitude [m]
-    s0: spread factor [m]
+    Args:
+        z: propagation position [m]
+        z0: waist position [m]
+        amp: amplitude [m]
+        s0: spread factor [m]
+
+    Returns:
+        np.ndarray: calculated caustic function values at positions z.
     """
     return amp * np.sqrt(1 + ((z - z0) / s0)**2)
 
 
-def caustic_processing(params, positions):
-    """Process caustic scan results."""
+def caustic_processing(
+        params: tuple,
+        positions: np.ndarray
+        ) -> tuple:
+    """Process caustic scan results.
+
+    Args:
+        params: tuple containing (z0, amp, s0)
+        positions: array of positions corresponding to the scan
+
+    Returns:
+        tuple: (z0, dof, zr)
+    """
     z = np.linspace(positions[0], positions[-1], 2000)
     widthscfit = caustic_func(z, *params)
 
@@ -81,7 +108,7 @@ def caustic_processing(params, positions):
 # # beamline functions ##
 
 
-def get_image(dvf: DVF):
+def get_image(dvf: DVF) -> np.ndarray:
     """Get image from DVF with retries on failure."""
     count = 0
     while count < Cfg.MAXERRORCOUNT:
@@ -98,6 +125,9 @@ def get_image(dvf: DVF):
             else:
                 raise Exception("Client exception") from err
 
+    # If the loop exits without returning, raise an error.
+    raise RuntimeError("Image acquisition ended without a result")
+
 
 def _get_pvs_status(pv_dict: dict, suffix=''):
     """Get status of the PVs defined in the given dictionary."""
@@ -107,7 +137,10 @@ def _get_pvs_status(pv_dict: dict, suffix=''):
     return pv_status
 
 
-def snapshot_dvf(dvf, *, include_imgproc=False):
+def snapshot_dvf(
+        dvf : DVFImgProc, *,
+        include_imgproc : bool = False
+        ) -> dict:
     """Capture a DVF snapshot: image, camera settings, and beam diagnostics.
 
     Args:
@@ -121,10 +154,10 @@ def snapshot_dvf(dvf, *, include_imgproc=False):
         optionally 'beam' sub-dict.
     """
     snap = {
-            'acq_time'      : dvf.acquisition_time,
-            'expo_time'     : dvf.exposure_time,
-            'image'         : get_image(dvf),
-    }
+            'acq_time'  : dvf.acquisition_time,
+            'expo_time' : dvf.exposure_time,
+            'image'     : get_image(dvf),
+            }
 
     if include_imgproc:
         snap.update({
@@ -152,7 +185,7 @@ def snapshot_dvf(dvf, *, include_imgproc=False):
     return snap
 
 
-def snapshot_machine_state(cax: CAXCtrl):
+def snapshot_machine_state(cax: CAXCtrl) -> dict:
     """Get current beamline configuration as a dictionary."""
     caxm  = cax.mirror
     mirror_status = {
@@ -266,9 +299,9 @@ def snapshot_machine_state(cax: CAXCtrl):
         'slit_B1'    : slit_b1_status,
         'dvf_A1'     : dvf_a1_status,
         'dvf_B1'     : dvf_b1_status,
-        'sr'         : _get_pvs_status(Cfg.SRPV), 
-        # 'ids'        : _get_pvs_status(Cfg.IDPVS), 
-        'caxenv'     : _get_pvs_status(Cfg.CAX_ENV_PVS), 
+        'sr'         : _get_pvs_status(Cfg.SRPV),
+        # 'ids'        : _get_pvs_status(Cfg.IDPVS),
+        'caxenv'     : _get_pvs_status(Cfg.CAX_ENV_PVS),
     }
 
     # Get SR current, ID's gaps/phases, and Carcara environment PVs.
@@ -279,19 +312,29 @@ def snapshot_machine_state(cax: CAXCtrl):
     return all_status
 
 
-def save_beamline_config(filename, filedir):
+def save_beamline_config(
+        cax : CAXCtrl,
+        filename: str,
+        filedir: str
+        ) -> None:
     """Save current beamline configuration to a JSON file."""
     file = '/'.join([filedir, filename])
     if file.split('.')[-1] != 'json':
         file += '.json'
 
-    config = snapshot_machine_state()
+    config = snapshot_machine_state(cax)
 
     with open(file, 'w') as f:
         json.dump(config, f, indent=4)
 
 
-def data_save(h5file, scaname, setmetadata, dvfimg, devname='dvf'):
+def data_save(
+        h5file : HDF5File,
+        scaname: str,
+        setmetadata: dict,
+        dvfimg: np.ndarray,
+        devname: str = 'dvf'
+        ) -> None:
     """Save scan data (image + metadata) to an HDF5 group.
 
     .. deprecated:: Use :func:`save_step` instead for step dicts produced
@@ -316,7 +359,10 @@ def data_save(h5file, scaname, setmetadata, dvfimg, devname='dvf'):
 _DVF_IMAGE_KEY = 'image'
 
 
-def _flatten_dict(dct, prefix=''):
+def _flatten_dict(
+        dct: dict,
+        prefix=''
+        ) -> dict:
     """Flatten a (possibly nested) dict using '.' as separator.
 
     Entries whose values are numpy arrays are skipped (images are saved
@@ -338,7 +384,12 @@ def _flatten_dict(dct, prefix=''):
     return flat
 
 
-def save_step(h5file, step, step_index=None, snapshot=0):
+def save_step(
+        h5file     : HDF5File,
+        step       : dict,
+        step_index : int | None = None,
+        snapshot   : int = 0
+        ) -> None:
     """Persist one scan-step dict (from snapshot_machine_state) to HDF5.
 
     HDF5 layout produced for each step::
@@ -363,6 +414,7 @@ def save_step(h5file, step, step_index=None, snapshot=0):
             :func:`snapshot_machine_state` keys).
         step_index: explicit step number for the group name.  If *None*,
             ``step.get('step', 0)`` is used.
+        snapshot: snapshot number for the step group.
     """
     if not h5file:
         return
@@ -394,7 +446,10 @@ def save_step(h5file, step, step_index=None, snapshot=0):
         )
 
 
-def slit_open(device_mv, cax_status):
+def slit_open(
+        device_mv,
+        cax_status
+        ) -> list:
     """Open the slits."""
     devname = device_mv.devname
     slit_status = [
@@ -411,7 +466,7 @@ def slit_open(device_mv, cax_status):
     return slit_status
 
 
-def image_show_slit_boundary(img):
+def image_show_slit_boundary(img : np.ndarray) -> list:
     """Determine slit boundaries from the image and display them."""
     roi = img > Cfg.IMG_THRESHOLD
     hor, vert = img.shape
@@ -430,8 +485,14 @@ def image_show_slit_boundary(img):
           f"     left: {left   * pix_to_um:.2f},\n"
           f"    right: {right  * pix_to_um:.2f}\n")
     import matplotlib.patches as patches
-    rect = patches.Rectangle((left, top), right - left, bottom - top,
-                            linewidth=1, edgecolor='r', facecolor='none')
+    rect = patches.Rectangle(
+        (float(left), float(top)),
+        float(right - left),
+        float(bottom - top),
+        linewidth=1,
+        edgecolor='r',
+        facecolor='none'
+        )
     ax.add_patch(rect)
     ax.imshow(img)
     plt.show(block=False)

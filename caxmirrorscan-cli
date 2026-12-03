@@ -9,9 +9,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import argparse
 
-from caxscripts import utils
+from caxscripts        import utils
 from caxscripts.h5file import HDF5File
-from siriuspy.devices import CAXCtrl
+from siriuspy.devices  import CAXCtrl
 import caxscripts.motormov as mtv
 # import sys
 
@@ -145,6 +145,7 @@ def _ask_val(
         prompt: str,
         limits: tuple[float, float]
         ) -> float:
+    """Ask the user for a numeric value within specified limits."""
     while True:
         raw = input(prompt).strip()
         if raw.lower() == 'q':
@@ -463,7 +464,8 @@ def main() -> None:
             scanargs  = (parameters_ask(choice, cax_status)
                         if fileargs is None else fileargs)
             print(
-                f"\n### Starting {SCAN_TYPES[choice]} scan with parameters:\n"
+                f"\n### Starting {SCAN_TYPES[choice]} scan"
+                " with parameters:\n"
                 f" start    : {scanargs['start']:15.4f} mm,\n"
                 f" stop     : {scanargs['stop']:15.4f} mm,\n"
                 f" in       : {scanargs['nsteps']:15} steps,\n"

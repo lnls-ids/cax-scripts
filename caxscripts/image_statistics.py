@@ -34,21 +34,37 @@ All functionality lives inside Histogram2DAnalyzer:
                            mode in ('quick', 'moments', 'fit', 'all').
 """
 
+from __future__ import annotations
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Ellipse, Rectangle
 from scipy.optimize import curve_fit
 from scipy.signal import savgol_filter
 
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+
 # ---------------------------------------------------------------------------
 # Module-level constants.
 # ---------------------------------------------------------------------------
 
-DEFAULT_MEAN = [0, 0]
-DEFAULT_COV = [[1, 0], [0, 1]]
-DEFAULT_HIST_RANGE = [[-8, 8], [-8, 8]]
-COLORS = {"in": "white", "mid": "green", "out": "orange"}
-ELLIPSES = ((1, COLORS["in"]), (2, COLORS["mid"]), (3, COLORS["out"]))
+DEFAULT_MEAN       = np.array([0, 0])
+DEFAULT_COV        = np.array([[1, 0], [0, 1]])
+DEFAULT_HIST_RANGE = np.array([[-8, 8], [-8, 8]])
+
+COLORS = {
+    "in"  : "white",
+    "mid" : "green",
+    "out" : "orange"
+    }
+
+ELLIPSES = [
+    (1, COLORS["in"]),
+    (2, COLORS["mid"]),
+    (3, COLORS["out"])
+    ]
+
 ELLIPSES_TITLE = "2D Histogram with Ellipses"
 
 # Threshold for peak-to-average ratio acceptance of image.
@@ -98,11 +114,11 @@ class Histogram2DAnalyzer:
 
     def __init__(
         self,
-        img,
-        droi=4,
-        x_bin_edges=None,
-        y_bin_edges=None,
-        roi_sigma=5.0,
+        img         : np.ndarray,
+        droi        : int = 4,
+        x_bin_edges : np.ndarray | None = None,
+        y_bin_edges : np.ndarray | None = None,
+        roi_sigma   : float = 5.0,
     ):
         """Initialise a 2D histogram with optional physical bin edges.
 
@@ -123,11 +139,15 @@ class Histogram2DAnalyzer:
         if self.img.ndim != 2 or min(self.img.shape) == 0:
             raise ValueError("img must be a non-empty 2D array.")
         if not isinstance(droi, (int, np.integer)) or droi < 0:
-            raise ValueError("droi must be a nonnegative integer number of bins.")
+            raise ValueError(
+                "droi must be a nonnegative integer number of bins."
+                )
         try:
             roi_sigma = float(roi_sigma)
         except (TypeError, ValueError) as err:
-            raise ValueError("roi_sigma must be a positive finite number.") from err
+            raise ValueError(
+                "roi_sigma must be a positive finite number."
+                ) from err
         if not np.isfinite(roi_sigma) or roi_sigma <= 0:
             raise ValueError("roi_sigma must be a positive finite number.")
         self.droi              = droi
@@ -153,7 +173,11 @@ class Histogram2DAnalyzer:
     # Quick analysis block (run on init).
     # ------------------------------------------------------------------
 
-    def _compute_beam_visibility(self, cx, cy):
+    def _compute_beam_visibility(
+            self,
+            cx : float,
+            cy : float
+            ) -> bool:
         """Compute whether the beam is visible based on peak-to-average ratio.
 
         Args:
@@ -170,11 +194,11 @@ class Histogram2DAnalyzer:
             max(0, iy - self.droi):min(self.img.shape[1], iy + self.droi + 1),
         ]
         roi_avg = np.mean(roi)
-        mean = np.mean(self.img)
-        ratio = roi_avg / mean if mean != 0 else 0
-        return ratio >= PEAK2AVG_THRESHOLD
+        mean    = np.mean(self.img)
+        ratio   = roi_avg / mean if mean != 0 else 0
+        return bool(ratio >= PEAK2AVG_THRESHOLD)
 
-    def _centroid_from_projection(self):
+    def _centroid_from_projection(self) -> np.ndarray:
         """Return the peak-projection centroid in bin-edge coordinates.
 
         Returns:
@@ -185,8 +209,13 @@ class Histogram2DAnalyzer:
         # while the y projection along axis=0
         cx_sum = np.sum(self.img, axis=1)
         cy_sum = np.sum(self.img, axis=0)
-        def smooth_projection(projection):
-            window = min(21, projection.size if projection.size % 2 else projection.size - 1)
+
+        def smooth_projection(projection : np.ndarray) -> np.ndarray:
+            window = min(
+                21, projection.size
+                if projection.size % 2
+                else projection.size - 1
+                )
             if window < 3:
                 return projection
             return savgol_filter(projection, window_length=window, polyorder=2)
@@ -195,23 +224,41 @@ class Histogram2DAnalyzer:
         iy = np.argmax(smooth_projection(cy_sum))
         return np.array([self.x_bin_centers[ix], self.y_bin_centers[iy]])
 
-    def _fwhm_from_projection(self, cx, cy, img=None):
+    def _fwhm_from_projection(
+            self,
+            cx  : float,
+            cy  : float,
+            img : np.ndarray
+            ) -> np.ndarray:
         """Estimate projection FWHM in the coordinate units of the edges.
 
         Args:
             cx: x-coordinate of the beam centroid in edge-coordinate units.
             cy: y-coordinate of the beam centroid in edge-coordinate units.
             img: optional nonnegative weight array to analyze instead of
-                self.img (e.g. self.img_thresholded).
+                self.img (e.g. self.img_thresholded). If provided, should be
+                a numpy array of the same shape as self.img.
 
         Returns:
             np.array: [fwhm_x, fwhm_y] in bin-edge coordinate units.
         """
         img = self.img if img is None else np.asarray(img, dtype=float)
-        ix = self._nearest_bin_index(cx, "x")
-        iy = self._nearest_bin_index(cy, "y")
+        ix  = self._nearest_bin_index(cx, "x")
+        iy  = self._nearest_bin_index(cy, "y")
 
-        def profile_fwhm(profile, centers):
+        def profile_fwhm(
+                profile: np.ndarray,
+                centers: np.ndarray
+                ) -> float:
+            """Compute the FWHM of a 1D profile.
+
+            Args:
+                profile: 1D array of profile values.
+                centers: 1D array of bin centers corresponding to the profile.
+
+            Returns:
+                FWHM of the profile.
+            """
             peak_idx = int(np.argmax(profile))
             level = 0.5 * profile[peak_idx]
             left = np.flatnonzero(profile[:peak_idx] <= level)
@@ -239,7 +286,7 @@ class Histogram2DAnalyzer:
         return np.array([fwhm_x, fwhm_y])
 
     @staticmethod
-    def sigma_to_fwhm(sig):
+    def sigma_to_fwhm(sig: float) -> float:
         """Convert sigma to FWHM.
 
         Args:
@@ -251,7 +298,7 @@ class Histogram2DAnalyzer:
         return sig * FWHM2SIG
 
     @staticmethod
-    def fwhm_to_sigma(fwhm):
+    def fwhm_to_sigma(fwhm: float) -> float:
         """Convert FWHM to sigma.
 
         Args:
@@ -263,7 +310,7 @@ class Histogram2DAnalyzer:
         return fwhm / FWHM2SIG
 
     @staticmethod
-    def adjust_angle(theta):
+    def adjust_angle(theta: float) -> float:
         """Adjust angle to be within [-pi, pi].
 
         Args:
@@ -277,7 +324,7 @@ class Histogram2DAnalyzer:
             theta_wrapped -= 2 * np.pi
         return theta_wrapped
 
-    def parameters_from_projections(self):
+    def parameters_from_projections(self) -> dict | None:
         """Compute beam parameters from projections automatically.
 
         Sets self.beam_visible and self.hprm_project if the beam is visible.
@@ -308,7 +355,7 @@ class Histogram2DAnalyzer:
                           stacklevel=2)
             return None
 
-        fwhms = self._fwhm_from_projection(cx, cy)
+        fwhms = self._fwhm_from_projection(cx, cy, self.img)
         sigx  = self.fwhm_to_sigma(fwhms[0])
         sigy  = self.fwhm_to_sigma(fwhms[1])
         self.hprm_project = {
@@ -335,7 +382,7 @@ class Histogram2DAnalyzer:
         self.compute_roi()
         return self.hprm_project
 
-    def compute_roi(self):
+    def compute_roi(self) -> np.ndarray | None:
         """Rebuild the projection-derived rectangular ROI.
 
         Uses the projection centroid and sigmas from self.hprm_project,
@@ -377,7 +424,7 @@ class Histogram2DAnalyzer:
         )
         return self.roi_mask
 
-    def analyze(self, mode='all', warn=True):
+    def analyze(self, mode='all', warn=True) -> dict | None:
         """Run analysis pipeline.
 
         Args:
@@ -410,11 +457,18 @@ class Histogram2DAnalyzer:
 
         return result
 
-    # Obsolete(ish) -- a single function calculating 3 things is 
+    # Obsolete(ish) -- a single function calculating 3 things is
     # awkward, we must settle on a single definition of intensity.
-    # Refer to _amplitude_estimate to get peak count around the 
+    # Refer to _amplitude_estimate to get peak count around the
     # centroid.
-    def qck_intensity(self, img, centroid, fwhms, exptime, droi=3):
+    def qck_intensity(
+            self,
+            img : np.ndarray,
+            centroid: tuple[float, float],
+            fwhms: tuple[float, float],
+            exptime: float,
+            droi: int = 3
+            ) -> np.ndarray:
         """Calculate beam intensity via various normalizations.
 
         Args:
@@ -428,7 +482,9 @@ class Histogram2DAnalyzer:
             np.array: [peak, intensity_by_mask, peak_fwhm_norm].
         """
         if not isinstance(droi, (int, np.integer)) or droi < 0:
-            raise ValueError("droi must be a nonnegative integer number of bins.")
+            raise ValueError(
+                "droi must be a nonnegative integer number of bins."
+                )
         cx, cy = centroid
         fx, fy = fwhms
         img = np.asarray(img, dtype=float)
@@ -457,12 +513,12 @@ class Histogram2DAnalyzer:
 
     @classmethod
     def from_gaussian(
-        cls,
-        bins=150,
-        size=1_000_000,
-        mean=DEFAULT_MEAN,
-        cov=DEFAULT_COV,
-        hist_range=DEFAULT_HIST_RANGE,
+        cls : type[Histogram2DAnalyzer],
+        bins : int = 150,
+        size : int = 1_000_000,
+        mean : np.ndarray = DEFAULT_MEAN,
+        cov : np.ndarray = DEFAULT_COV,
+        hist_range : np.ndarray = DEFAULT_HIST_RANGE,
     ):
         """Create an analyzer from a randomly sampled Gaussian distribution.
 
@@ -480,15 +536,26 @@ class Histogram2DAnalyzer:
         rng = np.random.default_rng()
         samples = rng.multivariate_normal(mean=mean, cov=cov, size=size)
         hist, x_bin_edges, y_bin_edges = np.histogram2d(
-            samples[:, 0], samples[:, 1], bins=bins, range=hist_range
+            samples[:, 0],
+            samples[:, 1],
+            bins  = bins,
+            range = hist_range
         )
-        return cls(hist, x_bin_edges=x_bin_edges, y_bin_edges=y_bin_edges)
+        return cls(
+            hist,
+            x_bin_edges = x_bin_edges,
+            y_bin_edges = y_bin_edges
+            )
 
     # ------------------------------------------------------------------
     # Preprocessing.
     # ------------------------------------------------------------------
 
-    def add_noise(self, noisetype="poisson", level=None):
+    def add_noise(
+            self,
+            noisetype = "poisson",
+            level = None
+            ) -> None:
         """Add noise to self.img in-place.
 
         Arguments:
@@ -502,26 +569,51 @@ class Histogram2DAnalyzer:
             lam = self.img if level is None else level
             self.img = self.img + rng.poisson(lam, size=self.img.shape)
         else:
+            scale = np.sqrt(self.img) if level is None else level
             self.img = self.img + rng.normal(
-                loc=0, scale=np.sqrt(self.img), size=self.img.shape
+                loc=0, scale=scale, size=self.img.shape
             )
 
     # ------------------------------------------------------------------
     # Private math helpers.
     # ------------------------------------------------------------------
 
-    def _bin_centers(self, x_bin_edges, y_bin_edges):
+    def _bin_centers(
+            self,
+            x_bin_edges : np.ndarray | None = None,
+            y_bin_edges : np.ndarray | None = None,
+            ) -> None:
         """Set uniform bin edges and centers, defaulting to bin coordinates.
 
         Each missing axis gets edges from 0 to its bin count. Supplied edges
         must be finite, strictly increasing, and uniformly spaced.
-        """
-        def validate_edges(edges, count, axis):
 
-            # Typically, edges is np.array(None), so the usual is None condition
-            # will never fire, although the object IS None. the extra condition
-            # ensures things will run smoothly.
-            if (edges is None) or (edges == None):
+        Args:
+            x_bin_edges: Array of x-axis bin edges.
+            y_bin_edges: Array of y-axis bin edges.
+
+        Returns:
+            None
+        """
+        def validate_edges(
+                edges: np.ndarray | None,
+                count: int,
+                axis: str
+                ) -> np.ndarray:
+            """Validate and return uniform bin edges.
+
+            Args:
+                edges: Array of bin edges or None.
+                count: Number of bins.
+                axis: 'x' or 'y'.
+
+            Returns:
+                Validated array of bin edges.
+            """
+            # Typically, edges is np.array(None), so the usual is None
+            # condition will never fire, although the object IS None.
+            # The extra condition ensures things will run smoothly.
+            if (edges is None):
                 return np.arange(count + 1, dtype=float)
             try:
                 edges = np.asarray(edges, dtype=float)
@@ -532,23 +624,48 @@ class Histogram2DAnalyzer:
                     f"{axis}_bin_edges must be 1D with {count + 1} entries."
                 )
             if not np.all(np.isfinite(edges)):
-                raise ValueError(f"{axis}_bin_edges must contain finite values.")
+                raise ValueError(
+                    f"{axis}_bin_edges must contain finite values."
+                    )
             widths = np.diff(edges)
             if np.any(widths <= 0):
-                raise ValueError(f"{axis}_bin_edges must be strictly increasing.")
-            if not np.allclose(widths, widths[0], rtol=1e-7, atol=1e-12 * max(1.0, abs(widths[0]))):
+                raise ValueError(
+                    f"{axis}_bin_edges must be strictly increasing."
+                    )
+            if not np.allclose(
+                widths,
+                widths[0],
+                rtol=1e-7,
+                atol=1e-12 * max(1.0, abs(widths[0]))
+                ):
                 raise ValueError(f"{axis}_bin_edges must be uniformly spaced.")
             return edges
 
         self.x_bin_edges = validate_edges(x_bin_edges, self.img.shape[0], "x")
         self.y_bin_edges = validate_edges(y_bin_edges, self.img.shape[1], "y")
-        self.x_bin_centers = 0.5 * (self.x_bin_edges[:-1] + self.x_bin_edges[1:])
-        self.y_bin_centers = 0.5 * (self.y_bin_edges[:-1] + self.y_bin_edges[1:])
+        self.x_bin_centers = 0.5 * (
+            self.x_bin_edges[:-1] + self.x_bin_edges[1:]
+            )
+        self.y_bin_centers = 0.5 * (
+            self.y_bin_edges[:-1] + self.y_bin_edges[1:]
+            )
         self.x_bin_width = float(self.x_bin_edges[1] - self.x_bin_edges[0])
         self.y_bin_width = float(self.y_bin_edges[1] - self.y_bin_edges[0])
 
-    def _nearest_bin_index(self, coordinate, axis):
-        """Map a physical/bin coordinate to the nearest bin-center index."""
+    def _nearest_bin_index(
+            self,
+            coordinate : float,
+            axis : str
+            ) -> int:
+        """Map a physical/bin coordinate to the nearest bin-center index.
+
+        Args:
+            coordinate: physical/bin coordinate.
+            axis: 'x' or 'y'.
+
+        Returns:
+            Index of the nearest bin center.
+        """
         if axis == "x":
             centers = self.x_bin_centers
         elif axis == "y":
@@ -557,7 +674,11 @@ class Histogram2DAnalyzer:
             raise ValueError("axis must be 'x' or 'y'.")
         return int(np.argmin(np.abs(centers - coordinate)))
 
-    def _covariance_from_moments(self, weight, useroi=False):
+    def _covariance_from_moments(
+            self,
+            weight : np.ndarray,
+            useroi : bool = False
+            ) -> tuple:
         """Compute the 2x2 covariance matrix from weighted bin-center moments.
 
         Args:
@@ -584,7 +705,7 @@ class Histogram2DAnalyzer:
             xg     = xg[self.roi_mask]
             yg     = yg[self.roi_mask]
             weight = weight[self.roi_mask]
-        
+
         wsum = weight.sum()
         if wsum <= 0:
             print(f"WARNING: Total weight must be positive. wsum={wsum}")
@@ -599,7 +720,10 @@ class Histogram2DAnalyzer:
         covmat = np.array([[varx, covxy], [covxy, vary]])
         return (mux, muy), covmat
 
-    def _ellipse_params_from_cov(self, cov):
+    def _ellipse_params_from_cov(
+            self,
+            cov: np.ndarray
+            ) -> tuple[float, float, float, np.ndarray]:
         """Return principal-axis parameters from a 2x2 covariance matrix.
 
         Arguments:
@@ -621,7 +745,16 @@ class Histogram2DAnalyzer:
         return sig_major, sig_minor, theta, evecs
 
     @staticmethod
-    def _gaussian_2d(coords, thresh, amplitude, mux, muy, sigx, sigy, covxy):
+    def _gaussian_2d(
+            coords: tuple[np.ndarray, np.ndarray],
+            thresh: float,
+            amplitude: float,
+            mux: float,
+            muy: float,
+            sigx: float,
+            sigy: float,
+            covxy: float
+            ) -> np.ndarray:
         """Evaluate a normalized 2D Gaussian at coords = (x, y).
 
         Arguments:
@@ -685,15 +818,19 @@ class Histogram2DAnalyzer:
         freq_f = freq[k:]
         p_b = freq_b / freq_b.sum() if freq_b.sum() > 0 else np.array([])
         p_f = freq_f / freq_f.sum() if freq_f.sum() > 0 else np.array([])
-        h_b = -np.sum(p_b * np.log2(p_b + 1e-10))
-        h_f = -np.sum(p_f * np.log2(p_f + 1e-10))
+        h_b = -np.sum(p_b * np.log2(p_b + 1e-10))   # type: ignore
+        h_f = -np.sum(p_f * np.log2(p_f + 1e-10))   # type: ignore
         return h_b + h_f
 
     # ------------------------------------------------------------------
     # Public pipeline methods.
     # ------------------------------------------------------------------
 
-    def compute_momenta(self, img=None, useroi=True):
+    def compute_momenta(
+            self,
+            img    : np.ndarray | None = None,
+            useroi : bool = True
+            ):
         """Compute weighted moments in the bin-edge coordinate units.
 
         Arguments:
@@ -710,7 +847,7 @@ class Histogram2DAnalyzer:
             warnings.warn("Beam not visible; skipping momenta analysis.",
                           stacklevel=2)
             return None
-        
+
         img = self.img if img is None else np.asarray(img, dtype=float)
         if img.ndim != 2:
             raise ValueError("img must be a 2D array.")
@@ -719,7 +856,7 @@ class Histogram2DAnalyzer:
             raise ValueError("x_bin_edges length must be img.shape[0] + 1.")
         if self.y_bin_edges.size != ny + 1:
             raise ValueError("y_bin_edges length must be img.shape[1] + 1.")
-        
+
         (mux, muy), covmat = self._covariance_from_moments(img, useroi=useroi)
         sigx = np.sqrt(covmat[0, 0])
         sigy = np.sqrt(covmat[1, 1])
@@ -746,7 +883,11 @@ class Histogram2DAnalyzer:
         }
         return self.hprm_momenta
 
-    def _amplitude_estimate(self, img = None, droi=4):
+    def _amplitude_estimate(
+            self,
+            img: np.ndarray | None = None,
+            droi: int = 4
+            ) -> float:
         """Estimate amplitude for Gaussian fitting.
 
         Arguments:
@@ -758,7 +899,9 @@ class Histogram2DAnalyzer:
         """
         img = self.img if img is None else np.asarray(img)
         if not isinstance(droi, (int, np.integer)) or droi < 0:
-            raise ValueError("droi must be a nonnegative integer number of bins.")
+            raise ValueError(
+                "droi must be a nonnegative integer number of bins."
+                )
         cx, cy = self._centroid_from_projection()
         ix = self._nearest_bin_index(cx, "x")
         iy = self._nearest_bin_index(cy, "y")
@@ -768,7 +911,12 @@ class Histogram2DAnalyzer:
         ]
         return float(np.mean(roi))
 
-    def fit(self, hprm=None, img=None, useroi=True):
+    def fit(
+            self,
+            hprm: dict | None = None,
+            img: np.ndarray | None = None,
+            useroi: bool = True
+            ) -> dict | None:
         """Fit a 2D Gaussian using the bin-edge coordinate system.
 
         Uses hprm (or self.hprm, or freshly computed moments) as the
@@ -816,8 +964,8 @@ class Histogram2DAnalyzer:
             img_opt = img[self.roi_mask]
 
         p0 = [
-            hprm['threshold'],  # threshold    
-            hprm['amplitude'],  # peak    
+            hprm['threshold'],  # threshold
+            hprm['amplitude'],  # peak
             hprm["mux"],
             hprm["muy"],
             hprm["sigx"],
@@ -858,7 +1006,10 @@ class Histogram2DAnalyzer:
         }
         return self.hprm_fitting
 
-    def compute_threshold(self, useroi=True):
+    def compute_threshold(
+            self,
+            useroi: bool = True
+            ) -> tuple[np.ndarray, np.ndarray, float, int]:
         """Run Kapur entropy thresholding on self.img.
 
         Stores the optimal threshold in self.optimal_threshold and the
@@ -908,7 +1059,10 @@ class Histogram2DAnalyzer:
                                             0.0)
         return entropies, bin_edges, thr, nbins
 
-    def print_stats(self, hprm=None):
+    def print_stats(
+            self,
+            hprm: dict | None = None
+            ) -> None:
         """Print parameters from any hprm dict.
 
         Arguments:
@@ -916,7 +1070,11 @@ class Histogram2DAnalyzer:
                   hprm_qck -> hprm_mom -> hprm_fit.
         """
         if hprm is None:
-            hprm = self.hprm_project or self.hprm_momenta or self.hprm_fitting
+            hprm = (
+                self.hprm_project or
+                self.hprm_momenta or
+                self.hprm_fitting
+                )
         if hprm is None:
             print("No parameters computed.")
             return
@@ -942,7 +1100,12 @@ class Histogram2DAnalyzer:
         print(f"theta = {hprm['theta']:.4e} rad = {thetadeg:.4e} deg\n")
         print(f"cov matrix:\n{hprm['cov']}")
 
-    def _render_histogram(self, fig, ax, colorbar=True):
+    def _render_histogram(
+            self,
+            fig      : Figure,
+            ax       : Axes,
+            colorbar : bool = True
+            ):
         """Render self.img over its supplied or default bin-edge coordinates.
 
         Returns:
@@ -961,19 +1124,19 @@ class Histogram2DAnalyzer:
 
     def plot(
         self,
-        hprm=None,
-        fig=None,
-        ax=None,
-        title=ELLIPSES_TITLE,
-        ellipses=ELLIPSES,
-        show_ellipse_axes=True,
-        center_label="centroid",
-        colorbar=True,
-        show_roi=True,
-        roi_zoom=1.2,
-        roi_color="cyan",
-        roi_ls="--",
-    ):
+        hprm              : dict | None = None,
+        fig               : Figure | None = None,
+        ax                : Axes   | None = None,
+        title             : str  = ELLIPSES_TITLE,
+        ellipses          : list = ELLIPSES,
+        show_ellipse_axes : bool = True,
+        center_label      : str = "centroid",
+        colorbar          : bool = True,
+        show_roi          : bool = True,
+        roi_zoom          : float | None = 1.2,
+        roi_color         : str = "cyan",
+        roi_ls            : str = "--",
+    ) -> tuple:
         """Plot the histogram with sigma ellipses and principal directions.
 
         Arguments:
@@ -995,17 +1158,8 @@ class Histogram2DAnalyzer:
         Returns:
             fig, ax
         """
-        if roi_zoom is not None:
-            try:
-                roi_zoom = float(roi_zoom)
-            except (TypeError, ValueError) as err:
-                raise ValueError(
-                    "roi_zoom must be a positive finite number or None."
-                ) from err
-            if not np.isfinite(roi_zoom) or roi_zoom <= 0:
-                raise ValueError(
-                    "roi_zoom must be a positive finite number or None."
-                )
+        # Validate and normalize the ROI zoom factor.
+        roi_zoom = self._validate_roi_zoom(roi_zoom)
 
         if hprm is None:
             if self.hprm_momenta is None:
@@ -1017,8 +1171,10 @@ class Histogram2DAnalyzer:
         if hprm is None:
             raise ValueError("No initial parameters available for fitting.")
 
-        if ax is None:
+        if fig is None:
             fig, ax = plt.subplots(figsize=(10, 6))
+        if ax is None:
+            ax = fig.gca()
         self._render_histogram(fig, ax, colorbar=colorbar)
 
         ax.plot(
@@ -1058,33 +1214,8 @@ class Histogram2DAnalyzer:
                 color="white", ls=":", lw=1,
             )
 
-        if show_roi and self.roi_bounds is not None:
-            x0, x1, y0, y1 = self.roi_bounds
-            ax.add_patch(Rectangle(
-                (x0, y0), x1 - x0, y1 - y0,
-                fill=False, lw=1.5, color=roi_color, ls=roi_ls,
-                label="ROI", zorder=5,
-            ))
-
-            if roi_zoom is not None:
-                cx = 0.5 * (x0 + x1)
-                cy = 0.5 * (y0 + y1)
-                half_w = 0.5 * (x1 - x0) * roi_zoom
-                half_h = 0.5 * (y1 - y0) * roi_zoom
-                if half_w > 0:
-                    xlim = (
-                        max(float(self.x_bin_edges[0]), cx - half_w),
-                        min(float(self.x_bin_edges[-1]), cx + half_w),
-                    )
-                    if xlim[1] > xlim[0]:
-                        ax.set_xlim(*xlim)
-                if half_h > 0:
-                    ylim = (
-                        max(float(self.y_bin_edges[0]), cy - half_h),
-                        min(float(self.y_bin_edges[-1]), cy + half_h),
-                    )
-                    if ylim[1] > ylim[0]:
-                        ax.set_ylim(*ylim)
+        if show_roi:
+            self._render_roi(ax, roi_zoom, roi_color, roi_ls)
 
         ax.set_title(title)
         ax.set_xlabel("x")
@@ -1092,7 +1223,83 @@ class Histogram2DAnalyzer:
         ax.legend(loc="upper right")
         return fig, ax
 
-    def plot_entropy(self, entropies, bin_edges, optimal_threshold):
+    @staticmethod
+    def _validate_roi_zoom(
+        roi_zoom: float | None
+        ) -> float | None:
+        """Validate and normalize the ROI zoom factor."""
+        if roi_zoom is None:
+            return None
+
+        try:
+            roi_zoom = float(roi_zoom)
+        except (TypeError, ValueError) as err:
+            raise ValueError(
+                "roi_zoom must be a positive finite number or None."
+            ) from err
+
+        if not np.isfinite(roi_zoom) or roi_zoom <= 0:
+            raise ValueError(
+                "roi_zoom must be a positive finite number or None."
+            )
+        return roi_zoom
+
+    def _render_roi(
+        self,
+        ax: Axes,
+        roi_zoom: float | None,
+        roi_color: str,
+        roi_ls: str,
+    ) -> None:
+        """Render the region of interest (ROI) on the given Axes.
+
+        Arguments:
+            ax: Matplotlib Axes to render the ROI on.
+            roi_zoom: Zoom factor for the ROI. If None, no zoom is applied.
+            roi_color: Color of the ROI rectangle.
+            roi_ls: Line style of the ROI rectangle.
+        """
+        bounds = self.roi_bounds
+        if bounds is None:
+            return
+
+        x0, x1, y0, y1 = bounds
+        ax.add_patch(Rectangle(
+            (x0, y0), x1 - x0, y1 - y0,
+            fill=False, lw=1.5, color=roi_color, ls=roi_ls,
+            label="ROI", zorder=5,
+        ))
+
+        if roi_zoom is None:
+            return
+
+        cx = 0.5 * (x0 + x1)
+        cy = 0.5 * (y0 + y1)
+        half_w = 0.5 * (x1 - x0) * roi_zoom
+        half_h = 0.5 * (y1 - y0) * roi_zoom
+
+        if half_w > 0:
+            xlim = (
+                max(float(self.x_bin_edges[0]), cx - half_w),
+                min(float(self.x_bin_edges[-1]), cx + half_w),
+            )
+            if xlim[1] > xlim[0]:
+                ax.set_xlim(*xlim)
+
+        if half_h > 0:
+            ylim = (
+                max(float(self.y_bin_edges[0]), cy - half_h),
+                min(float(self.y_bin_edges[-1]), cy + half_h),
+            )
+            if ylim[1] > ylim[0]:
+                ax.set_ylim(*ylim)
+
+    def plot_entropy(
+            self,
+            entropies : np.ndarray,
+            bin_edges : np.ndarray,
+            optimal_threshold : float
+            ) -> Figure:
         """Plot the entropy vs. threshold curve.
 
         Arguments:
