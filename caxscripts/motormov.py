@@ -691,16 +691,42 @@ class CAXLensMove(_PVAccessor):
         return self.results
 
 
+# ROI size defined for evaluation of exposure time adjustment.
+ET_ROI = 8
+ET_MIN = 0.70
+ET_MAX = 0.75
+
+
 def set_exposure_time(dvf : DVFImgProc):
     """Set the exposure time for the given DVF device."""
-    # Under development.
-    current_exptime = dvf.exposure_time
+    # Get current snapshot of the DVF device: dictionary
+    # which contains 'acq_time', 'expo_time' and 'image'.
     dvf_status = utils.snapshot_dvf(dvf, include_imgproc=False)
-    peak = np.max(dvf_status['img'])
-    if peak > 0.9 * np.iinfo(dvf_status['img'].dtype).max:
-        new_exptime = current_exptime * 0.9
-    elif peak < 0.1 * np.iinfo(dvf_status['img'].dtype).max:
-        new_exptime = current_exptime * 1.1
-    else:
-        new_exptime = current_exptime
-    return new_exptime
+    exptime    = dvf_status['expo_time']
+    img        = dvf_status['image']
+
+    cx, cy = round(dvf.roix_fit_mean), round(dvf.roiy_fit_mean)
+    roi = img[cy - ET_ROI : cy + ET_ROI, cx - ET_ROI : cx + ET_ROI]
+
+    # Machine limits for the integer data type.
+    maxval = np.iinfo(dvf_status['image'].dtype).max
+
+    # Compute average instead of peak value to avoid outliers.
+    peak = np.average(roi)
+
+    # Adjust exposure time based on the average intensity in the ROI
+    # within a given tolerance.
+    while peak > ET_MAX * maxval or peak < ET_MIN * maxval:
+        # Linear scaling based on current and maximum allowed intensity.
+        # OBS.: not good yet, since it can oscillate around the target
+        # interval.
+        dvf.exposure_time = exptime * (ET_MAX * maxval / peak)
+
+        # Take a new snapshot and recompute values.
+        dvf_status = utils.snapshot_dvf(dvf, include_imgproc=False)
+        img  = dvf_status['image']
+        roi  = img[cy - ET_ROI: cy + ET_ROI, cx - ET_ROI: cx + ET_ROI]
+        peak = np.average(roi)
+
+        # Wait briefly to allow the exposure time change to take effect.
+        time.sleep(0.3)
