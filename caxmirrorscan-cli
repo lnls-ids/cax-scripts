@@ -20,24 +20,27 @@ import caxscripts.motormov as mtv
 # key = user choice;
 # list : menu description, PV name, device name, class name.
 SCAN_TYPES = {
-    '1' : ['Mirror x translation (Tx)',         'cs_tx',    'mirror',
+    '1'  : ['Mirror x translation (Tx)',         'cs_tx',    'mirror',
            'CAXMirrorMove'],
-    '2' : ['Mirror x rotation    (Rx)',         'cs_rx',    'mirror',
+    '2'  : ['Mirror x rotation    (Rx)',         'cs_rx',    'mirror',
            'CAXMirrorMove'],
-    '3' : ['Mirror y translation (Ty)',         'cs_ty',    'mirror',
+    '3'  : ['Mirror y translation (Ty)',         'cs_ty',    'mirror',
            'CAXMirrorMove'],
-    '4' : ['Mirror y rotation    (Ry)',         'cs_ry',    'mirror',
+    '4'  : ['Mirror y rotation    (Ry)',         'cs_ry',    'mirror',
            'CAXMirrorMove'],
-    '5' : ['Mirror z rotation    (Rz)',         'cs_rz',    'mirror',
+    '5'  : ['Mirror z rotation    (Rz)',         'cs_rz',    'mirror',
            'CAXMirrorMove'],
-    '6' : ['Caustic',                           'z_pos',    'dvf_B1',
+    '6'  : ['Caustic',                           'z_pos',    'dvf_B1',
            'CAXCausticMove'],
-    '7' : ['Lens (DVF2) translation',           'lens_pos', 'lens',
+    '7'  : ['Lens (DVF2) translation',           'lens_pos', 'lens',
            'CAXLensMove'],
-    '8' : ['Slit set 1 window (before mirror)', 'slit_A1',  'slit_A1',
+    '8'  : ['Slit set 1 window (before mirror)', 'slit_A1',  'slit_A1',
            'CAXSlitMove'],
-    '9' : ['Slit set 2 window (after mirror)',  'slit_B1',  'slit_B1',
+    '9'  : ['Slit set 2 window (after mirror)',  'slit_B1',  'slit_B1',
            'CAXSlitMove'],
+    '10' : ['Exposure time',                     'exposure_time', 'dvf_B1',
+           'ExpTime'],
+    '11' : ['Save current CAX state to file and exit', '',  '', ''],
 }
 
 
@@ -47,14 +50,23 @@ SCAN_TYPES = {
 WSIZE_V, WSIZE_H = 467, 178
 
 
-def scan_menu_select() -> tuple[list[str], str]:
+def scan_menu_select(output: str = "") -> tuple[list[str], str]:
     """Select scan type from a menu."""
     print("\nSelect scan (type a list of numbers separated by spaces):\n")
     for key, value in SCAN_TYPES.items():
         print(f"  {key} - {value[0]} scan")
 
     scantype = list()
-    choices  = input("\n Enter choice [1-9], 'q' to quit: ")
+    optlen   = len(SCAN_TYPES)
+    choices  = input(f"\n Enter choice [1-{optlen}], 'q' to quit: ")
+
+    if choices == "11":
+        dt = datetime.now()
+        outname = f"cax_status_{dt.strftime('%Y%m%d_%H%M%S')}.txt"
+        with open(outname, "w") as outf:
+            outf.write(output)
+        print(f"\n Current CAX state recorded in {outname}. Exiting.")
+        exit(0)
 
     # Quit
     if choices.lower() == 'q':
@@ -75,7 +87,7 @@ def scan_menu_select() -> tuple[list[str], str]:
             scantype.append(choice)
         except Exception as err:
             print(f"{err} -- '{choice}' "
-                " Please enter a number between 1 and 9.")
+                f" Please enter a number between 1 and {optlen}.")
             scan_menu_select()  # Restart menu selection
 
     print("\n### Selected scan types:"
@@ -92,41 +104,47 @@ def scan_menu_select() -> tuple[list[str], str]:
 
 
 def device_picker(
-        choice: str,
-        cax: "CAXCtrl"
+        choice : str,
+        cax    : "CAXCtrl"
         ):
     """Return the device instance for the chosen scan type."""
     class_name = SCAN_TYPES[choice][3]
     return getattr(mtv, class_name)(cax)
 
 
-def status_show(cax: "CAXCtrl") -> dict:
+def status_show(cax: "CAXCtrl") -> tuple[dict, str]:
     """Show current status of the device."""
     # Get current status of all devices.
     cax_status = utils.snapshot_machine_state(cax)
 
     # Run through all devices and print their status.
+    output = ""
     for key, val in cax_status.items():
-        print(f" -- {key.replace('_', ' ').upper()}:\n")
+        output += f" -- {key.replace('_', ' ').upper()}:\n"
         for pv, vs in val.items():
             try:
                 if isinstance(vs, (int, float)):
                     if vs < 1e-3:
-                        print(f"    * {pv:30} : {vs:1.4e}")
+                        output += f"    * {pv:30} : {vs:1.4e}\n"
                     else:
-                        print(f"    * {pv:30} : {vs:10.4f}")
+                        output += f"    * {pv:30} : {vs:10.4f}\n"
                     continue
                 elif pv == 'image':
-                    print(f"    * {pv:15} : [image data, shape = {vs.shape}]")
+                    output += (
+                        f"    * {pv:15} :"
+                        f" [image data, shape = {vs.shape}]\n"
+                        )
                 else:
                     curr = float(vs[0])
                     lolm = float(vs[1])
                     hilm = float(vs[2])
                     enbl = True if vs[3] == 1 else False
-                    print(f"    * {pv:15} :"
+                    output += (
+                        f"    * {pv:15} :"
                         f" {curr:10.4f},\t"
                         f" limits = [{lolm:10.4f}, {hilm:10.4f}], \t"
-                        f" Enabled: {enbl}")
+                        f" Enabled: {enbl}"
+                        )
 
                 # print(f"  * {pv:12} : ", end="")
                 # enbl = True if vs[1] == 1 else False
@@ -135,10 +153,11 @@ def status_show(cax: "CAXCtrl") -> dict:
                 print(f" WARNING (status show) : {err} ({key}/{pv})")
                 # for bl, v in val.items():
                 #     print(f"  * {bl:15} : {v}")
-        print("\n")
-    print("\n#####\n")
+        output += "\n"
+    output += "\n#####\n"
 
-    return cax_status
+    print(output)
+    return cax_status, output
 
 
 def _ask_val(
@@ -435,12 +454,12 @@ def main() -> None:
 
     # Show status of devices.
     print("\n##### Current Status of Selected Devices\n")
-    cax_status = status_show(cax)
+    cax_status, output = status_show(cax)
 
     # Select scan type.
     fileargs = None
     if args.paramfile is None:
-        scantypes, filename = scan_menu_select()
+        scantypes, filename = scan_menu_select(output)
     else:
         # Read scan parameters from the provided parameter file.
         fileargs  = read_parameter_file(args.paramfile, cax_status)

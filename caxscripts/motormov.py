@@ -691,42 +691,83 @@ class CAXLensMove(_PVAccessor):
         return self.results
 
 
-# ROI size defined for evaluation of exposure time adjustment.
-ET_ROI = 8
-ET_MIN = 0.70
-ET_MAX = 0.75
+class ExpTime:
+    """Adjust DVF exposure time based on peak intensity in the ROI."""
+    # ROI size defined for evaluation of exposure time adjustment.
+    ET_ROI = 8
+    ET_MIN = 0.70
+    ET_MAX = 0.75
+    ET_HALF = 0.5 * (ET_MIN + ET_MAX)
 
+    def __init__(self, caxctrl : CAXCtrl):
+        """Initialize device with the given DVF image processor instance."""
+        self.cax = caxctrl
+        self.dvf = self.cax.dvf_B1
 
-def set_exposure_time(dvf : DVFImgProc):
-    """Set the exposure time for the given DVF device."""
-    # Get current snapshot of the DVF device: dictionary
-    # which contains 'acq_time', 'expo_time' and 'image'.
-    dvf_status = utils.snapshot_dvf(dvf, include_imgproc=False)
-    exptime    = dvf_status['expo_time']
-    img        = dvf_status['image']
+    def set_exposure_time(self) -> None:
+        """Set the exposure time for the given DVF device."""
+        # Get current snapshot of the DVF device: dictionary
+        # which contains 'acq_time', 'expo_time' and 'image'.
+        dvf_status = utils.snapshot_dvf(self.dvf, include_imgproc=False)
+        # exptime    = dvf_status['expo_time']
+        img        = dvf_status['image']
 
-    cx, cy = round(dvf.roix_fit_mean), round(dvf.roiy_fit_mean)
-    roi = img[cy - ET_ROI : cy + ET_ROI, cx - ET_ROI : cx + ET_ROI]
+        cx = round(self.dvf.roix_fit_mean)
+        cy = round(self.dvf.roiy_fit_mean)
+        roi = img[
+            cy - self.ET_ROI : cy + self.ET_ROI,
+            cx - self.ET_ROI : cx + self.ET_ROI
+            ]
 
-    # Machine limits for the integer data type.
-    maxval = np.iinfo(dvf_status['image'].dtype).max
+        # Machine limits for the integer data type.
+        maxval = np.iinfo(dvf_status['image'].dtype).max
 
-    # Compute average instead of peak value to avoid outliers.
-    peak = np.average(roi)
-
-    # Adjust exposure time based on the average intensity in the ROI
-    # within a given tolerance.
-    while peak > ET_MAX * maxval or peak < ET_MIN * maxval:
-        # Linear scaling based on current and maximum allowed intensity.
-        # OBS.: not good yet, since it can oscillate around the target
-        # interval.
-        dvf.exposure_time = exptime * (ET_MAX * maxval / peak)
-
-        # Take a new snapshot and recompute values.
-        dvf_status = utils.snapshot_dvf(dvf, include_imgproc=False)
-        img  = dvf_status['image']
-        roi  = img[cy - ET_ROI: cy + ET_ROI, cx - ET_ROI: cx + ET_ROI]
+        # Compute average instead of peak value to avoid outliers.
         peak = np.average(roi)
 
-        # Wait briefly to allow the exposure time change to take effect.
-        time.sleep(0.3)
+        # Guarantee image is not saturated.
+        while peak > self.ET_MAX:
+            self.dvf.exposure_time /= 2
+            dvf_status = utils.snapshot_dvf(self.dvf, include_imgproc=False)
+            img  = dvf_status['image']
+            peak = np.average(roi)
+
+        # Adjust exposure time based on the average intensity in the ROI
+        # within a given tolerance.
+        time_peaks = [(self.dvf.exposure_time, peak)]
+        while peak > self.ET_MAX * maxval or peak < self.ET_MIN * maxval:
+            # Linear scaling based on current and maximum allowed intensity.
+            # OBS.: not good yet, since it can oscillate around the target
+            # interval.
+            # self.dvf.exposure_time = exptime * (self.ET_MAX * maxval / peak)
+
+            # Reduce exposure time to calculate linear fitting for exposure 
+            # time adjustment.
+            self.dvf.exposure_time *= 0.6
+            dvf_status = utils.snapshot_dvf(self.dvf, include_imgproc=False)
+            img  = dvf_status['image']
+            roi  = img[
+                cy - self.ET_ROI : cy + self.ET_ROI,
+                cx - self.ET_ROI : cx + self.ET_ROI
+                ]
+            peak = np.average(roi)
+            time_peaks.append((self.dvf.exposure_time, peak))
+
+            coeffs = np.polyfit(
+                [tp[1] for tp in time_peaks],
+                [tp[0] for tp in time_peaks], 1
+                )
+            timefunc = np.poly1d(coeffs)
+            self.dvf.exposure_time = timefunc(self.ET_HALF * maxval)
+
+            # Wait briefly to allow the exposure time change to take effect.
+            time.sleep(0.5)
+
+            # Take a new snapshot and recompute values.
+            dvf_status = utils.snapshot_dvf(self.dvf, include_imgproc=False)
+            img  = dvf_status['image']
+            roi  = img[
+                cy - self.ET_ROI : cy + self.ET_ROI,
+                cx - self.ET_ROI : cx + self.ET_ROI
+                ]
+            peak = np.average(roi)
