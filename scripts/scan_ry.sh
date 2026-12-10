@@ -97,7 +97,7 @@ do
         # Run the caustic scan.
         caxmirrorscan-cli -p caustic_parameters
     else
-        sed -i "s/_pass.*/_pass$ii/" caustic_parameters
+        sed -i "s/_pass.*/_pass$ii/" caustic_parameters_back
 
         # Run the caustic scan.
         caxmirrorscan-cli -p caustic_parameters_back
