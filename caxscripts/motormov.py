@@ -730,6 +730,10 @@ class ExpTime:
             self.dvf.exposure_time /= 2
             dvf_status = utils.snapshot_dvf(self.dvf, include_imgproc=False)
             img  = dvf_status['image']
+            roi  = img[
+                cy - self.ET_ROI : cy + self.ET_ROI,
+                cx - self.ET_ROI : cx + self.ET_ROI
+                ]
             peak = np.average(roi)
 
         # Adjust exposure time based on the average intensity in the ROI
