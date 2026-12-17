@@ -508,13 +508,8 @@ class DataScan:
             elif image_a1 is not None:
                 exptime = step_data['dvf_A1']['attrs'].get('expo_time', 1.0)
 
-            # AQUI
-            x_bin_edges = np.array(
-                step_data['dvf_B1']['attrs'].get('x_bin_edges', None)
-                )
-            y_bin_edges = np.array(
-                step_data['dvf_B1']['attrs'].get('y_bin_edges', None)
-                )
+            x_bin_edges = step_data['dvf_B1']['attrs'].get('x_bin_edges')
+            y_bin_edges = step_data['dvf_B1']['attrs'].get('y_bin_edges')
 
             a1_attrs = step_data.get('dvf_A1', {}).get('attrs', {})
             x_bin_edges_a1 = a1_attrs.get('x_bin_edges', None)
@@ -1674,9 +1669,11 @@ class DataSet:
             )
 
         for i, fpath in enumerate(files):
+            print(f"Reading file {i}: {fpath} ... ", end="", flush=True)
             raw = self.h5_to_dict(fpath)
             sd = self._parse_scan(raw, scan_index=i)
             self.scans.append(sd)
+            print("done.")
 
             if i == 0:
                 self.scan_type = sd.scan_type

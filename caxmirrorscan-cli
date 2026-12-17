@@ -131,7 +131,7 @@ def status_show(cax: "CAXCtrl") -> tuple[dict, str]:
                     continue
                 elif pv == 'image':
                     output += (
-                        f"    * {pv:15} :"
+                        f"    * {pv:30} :"
                         f" [image data, shape = {vs.shape}]\n"
                         )
                 else:
@@ -140,10 +140,10 @@ def status_show(cax: "CAXCtrl") -> tuple[dict, str]:
                     hilm = float(vs[2])
                     enbl = True if vs[3] == 1 else False
                     output += (
-                        f"    * {pv:15} :"
+                        f"    * {pv:30} :"
                         f" {curr:10.4f},\t"
                         f" limits = [{lolm:10.4f}, {hilm:10.4f}], \t"
-                        f" Enabled: {enbl}"
+                        f" Enabled: {enbl}\n"
                         )
 
                 # print(f"  * {pv:12} : ", end="")
